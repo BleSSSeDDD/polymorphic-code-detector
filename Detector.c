@@ -1,5 +1,6 @@
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <stddef.h>
 #include <locale.h>
 #include <stdint.h>
@@ -146,8 +147,7 @@ int main()
             }
         break;
     }
-    Size(f, &size);
-    if (size == 18446744073709551615)
+    if (Size(f, &size) || size > sizeof(byte))
     {
         if(printf("\nfile size is too large, error\n")!= 30) return 6;
         return 7;
