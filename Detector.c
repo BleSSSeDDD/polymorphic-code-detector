@@ -89,20 +89,21 @@ int Size(FILE *f, size_t* size)
     if (f == NULL) return 1;
     if (size == NULL) return 2;
     if(fseek(f, 0, SEEK_END)) return 3;
-    if (ftell(f) == -1) return 4;
-    *size = ftell(f);
+    long length = ftell(f);
+    if (length < 0) return 4;
+    *size = (size_t)length;
     if(fseek(f, 0, SEEK_SET)) return 5;
     return 0;
 }
 
 int EmptyStack()
 {
-  return REGISTER.SP == -1 ? 1 : 0;
+  return REGISTER.SP >= sizeof(stack) / sizeof(stack[0]) - 1;
 }
 
 int FullStack()
 {
-  return REGISTER.SP == 99 ? 1 : 0;
+  return REGISTER.SP < 2 || REGISTER.SP >= sizeof(stack) / sizeof(stack[0]);
 }
 unsigned short reverse(unsigned short x)
 {
@@ -114,53 +115,47 @@ int main()
 {
     char Str[100];
 
-    char Path[100];
+    char Path[1024];
 
-    uint16_t DATA[0xFFFF]={0};
-    int64_t i = -1;
-    size_t j,k=0;
+    uint16_t DATA[UINT16_MAX + 1] = {0};
     FILE *f;
 
     size_t size;
 
     uint8_t byte[10000];
 
-    Str[0] = '\0';
-
-    if(printf("\n\n\t\t-----------------------POLYMORPHIC CODE DETECTOR-----------------------\n\n\n\n") != 79) return 1;
-
-    if(printf("This program detects polymorphic code by searching for a signature in a file. "
-              "You need to enter the full path to the .com file."
-            "Path should look like this: \"C:/.../application.com\" or \"C:\\...\\application.com\". "
-             "After that, a message will be displayed in the console indicating whether"
-             " a signature has been found in the file.\n\n") != 324) return 2;
-    while(1)
+    puts("Polymorphic Code Detector (.com)");
+    while (1)
     {
-        if(printf("Enter the path: ")!=  16) return 3;
-        scanf("%99[^\n]s", Path);
-        if(fflush(stdin) == EOF) return 4;
+        printf("Enter the path: ");
+        if (!fgets(Path, sizeof(Path), stdin)) return 3;
+        size_t length = strcspn(Path, "\r\n");
+        if (Path[length] == '\0' && !feof(stdin))
+        {
+            int ch;
+            while ((ch = getchar()) != '\n' && ch != EOF) {}
+            fputs("Path is too long\n", stderr);
+            continue;
+        }
+        Path[length] = '\0';
         f = fopen(Path, "rb");
-        if (f == NULL)
-            {
-                if(printf("Wrong pass, try again:\n")!= 23) return 5;
-                continue;
-            }
-        break;
+        if (f != NULL) break;
+        perror("Cannot open file");
     }
-    if (Size(f, &size) || size > sizeof(byte))
+    if (Size(f, &size) || size == 0 || size > sizeof(byte))
     {
-        if(printf("\nfile size is too large, error\n")!= 30) return 6;
+        fprintf(stderr, "Expected a file of 1 to %zu bytes\n", sizeof(byte));
+        fclose(f);
         return 7;
     }
+    size_t bytes_read = fread(byte, 1, size, f);
+    if (fclose(f) || bytes_read != size) return 8;
 
-    if(fread(byte, 1, size, f) != size) return 8;
-
-    while((i <= size) || (i==-1))
+    for (size_t i = 0; i < size; i++)
     {
-        i++;
-        if(byte[i]== 52513) break;
         if (sub_ax==byte[i])
         {
+            if (size - i <= 2) goto truncated;
             if (byte[i+1]==0)
             {
                 SUB_AX( reverse(byte[i+2]));
@@ -175,6 +170,7 @@ int main()
         }
         if (sub_reg_reg==byte[i])
         {
+            if (size - i <= 1) goto truncated;
 
             SUB_R_R((byte[i+1]%64)/8,(byte[i+1]%8));
             i++;
@@ -182,6 +178,7 @@ int main()
         }
         if (add_ax == byte[i])
         {
+            if (size - i <= 2) goto truncated;
             if (byte[i+1]==0)
             {
 
@@ -198,6 +195,7 @@ int main()
         }
         if (add_sub_xor_reg_imm16 == byte[i])
         {
+            if (size - i <= 3) goto truncated;
             if((byte[i+1]%64)/8==0x5)
             {
                 SUB_R_IMM16(byte[i+1]%8,reverse(byte[i+3])+byte[i+2]);
@@ -218,6 +216,7 @@ int main()
 
         if (add_sub_xor_reg_imm8 == byte[i])
         {
+            if (size - i <= 2) goto truncated;
 
             if((byte[i+1]%64)/8==0x5)
             {
@@ -239,6 +238,7 @@ int main()
 
         if (add_r_r== byte[i])
         {
+            if (size - i <= 1) goto truncated;
             ADD_R_R((byte[i+1]%64)/8,(byte[i+1]%8));
             i++;
         }
@@ -246,6 +246,7 @@ int main()
 
         if (mov_r_imm16 == (byte[i] - (byte[i]%8)))
         {
+            if (size - i <= 2) goto truncated;
            if (byte[i+1]==0)
             {
 
@@ -262,18 +263,21 @@ int main()
         }
         if (mov_r_r==byte[i])
         {
+            if (size - i <= 1) goto truncated;
             MOV_R_R((byte[i+1]%64)/8,byte[i+1]%8);
             i=i+1;
             continue;
         }
         if (mov_r_sr==byte[i])
         {
+            if (size - i <= 1) goto truncated;
             MOV_R_SR(byte[i]%8,(byte[i+1]%64)/8);
             i++;
             continue;
         }
         if (mov_sr_r==byte[i])
         {
+            if (size - i <= 1) goto truncated;
             MOV_SR_R((byte[i+1]%64)/8,byte[i]%8);
             i++;
             continue;
@@ -307,6 +311,7 @@ int main()
 
         if(xchg_r_r == byte[i])
         {
+            if (size - i <= 1) goto truncated;
             XCHG_R_R((byte[i+1]%64)/8,(byte[i+1]%8));
             i++;
             continue;
@@ -320,6 +325,7 @@ int main()
 
         if(xor_ax_imm16 == byte[i])
         {
+            if (size - i <= 3) goto truncated;
             if (byte[i+2]==0)
             {
                 XOR_AX_IMM16(reverse(byte[i+3]));
@@ -334,6 +340,7 @@ int main()
         }
         if(xor_r_r==byte[i])
         {
+            if (size - i <= 1) goto truncated;
             XOR_R_R((byte[i+1]%64)/8,byte[i+1]%8);
             i=i+1;
             continue;
@@ -352,39 +359,32 @@ int main()
         uint8_t b[2];
     };
     union ex z;
-    while (DATA[j]!=9248)
+    size_t length = 0;
+    for (size_t j = 0; j < sizeof(DATA) / sizeof(DATA[0]) && DATA[j] != 9248; j++)
     {
-        z.a=DATA[j];
-        if (z.a==0)
+        z.a = DATA[j];
+        if (z.a == 0) continue;
+        for (size_t k = 0; k < sizeof(z.b); k++)
         {
-            j++;
-            continue;
-        }
-        else
-        {
-            for (k=0; k<2;k++)
+            if (z.b[k] == 0) continue;
+            if (length == sizeof(Str) - 1)
             {
-                char f[2];
-                f[0] = z.b[k];
-                strncat(Str,f, 1);
+                fputs("Decoded text is too long\n", stderr);
+                return 9;
             }
+            Str[length++] = (char)z.b[k];
         }
-        j++;
     }
-    if(strcmp(Str, "VirusCodeGenerator by RedArc") == 0)
-    {
-        if(printf("Signature found!\n") != 17) return 9;
-    }
+    Str[length] = '\0';
+    if (strcmp(Str, "VirusCodeGenerator by RedArc") == 0)
+        puts("Signature found!");
     else
-    {
-        if(printf("Signature not found!\n")!= 21) return 10;
-    }
-    if(fclose(f)) return 8;
-
-    if(printf("\nInput any symbol to close program\n") != 35) return 11;
-    getchar();
-
+        puts("Signature not found!");
     return 0;
+
+truncated:
+    fputs("Truncated input\n", stderr);
+    return 10;
 }
 
 int MOV_R_IMM16(uint16_t REG1, uint16_t IMM16)
@@ -1865,6 +1865,7 @@ int ADD_R_R(uint16_t reg1, uint16_t reg2)
         return 9;
         break;
     }
+    return 0;
 }
 
 
